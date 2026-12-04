@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#134e4a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>改歌詞</title>
+<style>
+:root{--bg:#eef2f1;--card:#fff;--ink:#14231f;--sub:#5b6b66;--line:#d3dcd9;--brand:#134e4a;--on:#fff;--ok:#15803d;--bad:#b45309;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1716;--card:#16221f;--ink:#e6efec;--sub:#8fa39d;--line:#2a3a36;--brand:#5eead4;--on:#06201c;--ok:#4ade80;--bad:#fbbf24}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,"Noto Sans TC","PingFang TC",sans-serif;padding:12px 12px 90px}
+h1{font-size:20px;margin:6px 4px 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px}
+label{display:block;font-size:14px;color:var(--sub);margin:8px 0 4px}
+textarea,input{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px}
+textarea{resize:vertical}
+button{font:inherit;border:0;border-radius:10px;padding:10px 14px;background:var(--brand);color:var(--on);font-weight:600}
+button.ghost{background:transparent;color:var(--brand);border:1px solid var(--line)}
+button:disabled{opacity:.5}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.bar button{flex:1}
+details summary{cursor:pointer;color:var(--sub);font-size:14px}
+.row{padding:8px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border:0}
+.orig{font-size:14px;color:var(--sub)}
+.new{display:flex;gap:6px;align-items:flex-start;margin-top:4px}
+.new textarea{min-height:42px;flex:1}
+.new button{padding:8px 10px}
+.badge{font-size:13px;font-weight:600;margin-top:2px}
+.ok{color:var(--ok)}.bad{color:var(--bad)}
+.gap{height:14px}
+video{width:100%;max-height:38vh;border-radius:8px;background:#000;margin-top:8px}
+#status{font-size:14px;color:var(--sub);margin:6px 4px;min-height:20px}
+.fixed{position:fixed;left:0;right:0;bottom:0;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line);display:flex;gap:8px}
+.fixed button{flex:1}
+</style>
+</head>
+<body>
+<h1>改歌詞</h1>
+
+<div class="card">
+  <details id="setup">
+    <summary>設定(Gemini 金鑰與模型)</summary>
+    <label for="key">Gemini API 金鑰</label>
+    <input id="key" type="password" autocomplete="off" placeholder="貼上金鑰,只存在這支手機">
+    <label for="model">模型名稱</label>
+    <input id="model" value="gemini-2.5-flash">
+  </details>
+</div>
+
+<div class="card">
+  <label for="file">選擇手機裡的音樂或影片檔(只在手機播放,不會上傳)</label>
+  <input id="file" type="file" accept="audio/*,video/*">
+  <video id="player" controls playsinline hidden></video>
+  <div class="bar"><button id="listen" class="ghost" disabled>聽寫歌詞(用這個檔案)</button></div>
+</div>
+
+<div class="card">
+  <label for="src">原歌詞(空行代表段落分隔)</label>
+  <textarea id="src" rows="9" placeholder="貼上原歌詞,每句一行"></textarea>
+  <label for="style">改成什麼主題或風格</label>
+  <input id="style" placeholder="例如:佛法精進版、客家話版、勵志版">
+  <label for="keep">指定關鍵詞(選填)</label>
+  <input id="keep" placeholder="例如:如意珠、精進">
+  <div class="bar"><button id="go">一鍵改寫</button></div>
+</div>
+
+<div id="status" role="status"></div>
+<div class="card" id="out" hidden></div>
+
+<div class="fixed" id="tools" hidden>
+  <button class="ghost" id="copy">複製新歌詞</button>
+  <button class="ghost" id="save">存成文字檔</button>
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+const store={get(k,d=''){try{return localStorage.getItem(k)??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+// 字數:每個漢字算1,每個英數單字算1,標點與空白不算
+const cnt=s=>{const m=(s||'').match(/[\u3400-\u4dbf\u4e00-\u9fff]|[A-Za-z0-9]+/g);return m?m.length:0};
+let rows=[];
+
+$('#key').value=store.get('gkey');
+$('#model').value=store.get('gmodel','gemini-2.5-flash');
+$('#src').value=store.get('gsrc');
+$('#style').value=store.get('gstyle');
+$('#keep').value=store.get('gkeep');
+if(!$('#key').value)$('#setup').open=true;
+['key','model'].forEach(id=>$('#'+id).addEventListener('input',e=>store.set(id==='key'?'gkey':'gmodel',e.target.value.trim())));
+['src','style','keep'].forEach(id=>$('#'+id).addEventListener('input',e=>store.set('g'+id,e.target.value)));
+
+function status(t){$('#status').textContent=t}
+
+async function ask(prompt,extra=[]){
+  const key=$('#key').value.trim(),model=$('#model').value.trim();
+  if(!key){$('#setup').open=true;throw new Error('請先在設定貼上 Gemini 金鑰')}
+  const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({contents:[{parts:[...extra,{text:prompt}]}],generationConfig:{responseMimeType:'application/json',temperature:0.9}})
+  });
+  const j=await r.json();
+  if(!r.ok)throw new Error(j.error?.message||('請求失敗 '+r.status));
+  const t=j.candidates?.[0]?.content?.parts?.[0]?.text;
+  if(!t)throw new Error('模型沒有回傳內容,請再試一次');
+  return JSON.parse(t.replace(/```json|```/g,'').trim());
+}
+
+function buildPrompt(idx,note){
+  const style=$('#style').value.trim()||'同主題另寫';
+  const keep=$('#keep').value.trim();
+  const list=idx.map((i,n)=>`${n+1}|${rows[i].target}字|${rows[i].orig}`).join('\n');
+  const ctx=rows.filter(r=>!r.blank&&r.text).map(r=>r.text).join('\n');
+  return `你是華語歌詞改寫專家,要把歌詞改寫成「${style}」,並且仍能套回原旋律演唱。
+規則:
+1. 每句字數必須與目標字數完全相同(標點不算,英文單字算1字)。
+2. 句尾韻腳與原句同韻或相近。
+3. 語氣自然可唱,保留原段落的情感起伏。
+${keep?`4. 盡量自然帶入這些關鍵詞:${keep}\n`:''}${note?note+'\n':''}${ctx?`目前整首新歌詞(供前後文參考):\n${ctx}\n`:''}
+只回傳 JSON 字串陣列,長度必須是 ${idx.length},依序對應下列各句,不要任何其他文字。
+格式:序號|目標字數|原句
+${list}`;
+}
+
+async function gen(idx,note){
+  const arr=await ask(buildPrompt(idx,note));
+  idx.forEach((i,n)=>{if(typeof arr[n]==='string')rows[i].text=arr[n].trim()});
+}
+
+const bad=()=>rows.map((r,i)=>(!r.blank&&cnt(r.text)!==r.target)?i:-1).filter(i=>i>=0);
+
+async function run(){
+  const lines=$('#src').value.replace(/\r/g,'').split('\n');
+  while(lines.length&&!lines[lines.length-1].trim())lines.pop();
+  rows=lines.map(l=>({orig:l.trim(),blank:!l.trim(),target:cnt(l),text:''}));
+  const all=rows.map((r,i)=>r.blank?-1:i).filter(i=>i>=0);
+  if(!all.length){status('請先貼上原歌詞');return}
+  $('#go').disabled=true;
+  try{
+    status('改寫中…');
+    await gen(all);
+    for(let n=1;n<=3&&bad().length;n++){
+      status(`有 ${bad().length} 句字數不符,第 ${n} 次自動修正…`);
+      const b=bad();
+      await gen(b,'上次這些句子字數不對,請嚴格依目標字數重寫,逐字數過。');
+    }
+    const left=bad().length;
+    status(left?`完成。仍有 ${left} 句字數不符(橘色),可點 ↻ 重寫或手動改。`:'完成,所有句子字數都與原歌詞相同。');
+  }catch(e){status('出錯:'+e.message)}
+  $('#go').disabled=false;
+  render();
+}
+
+function render(){
+  const out=$('#out');out.innerHTML='';out.hidden=!rows.length;$('#tools').hidden=!rows.length;
+  rows.forEach((r,i)=>{
+    if(r.blank){const g=document.createElement('div');g.className='gap';out.append(g);return}
+    const d=document.createElement('div');d.className='row';
+    d.innerHTML=`<div class="orig"></div><div class="new"><textarea rows="1" aria-label="新歌詞第${i+1}句"></textarea><button class="ghost" title="重寫這句" aria-label="重寫這句">↻</button></div><div class="badge"></div>`;
+    d.querySelector('.orig').textContent=`${r.orig}(${r.target}字)`;
+    const ta=d.querySelector('textarea'),bd=d.querySelector('.badge'),btn=d.querySelector('button');
+    ta.value=r.text;
+    const upd=()=>{const c=cnt(r.text),ok=c===r.target;bd.className='badge '+(ok?'ok':'bad');bd.textContent=ok?`✓ ${c} 字`:`${c} 字,需要 ${r.target} 字`};
+    ta.addEventListener('input',()=>{r.text=ta.value;upd()});
+    btn.onclick=async()=>{
+      btn.disabled=true;status('重寫這句…');
+      try{
+        r.text='';
+        await gen([i],'請換一種寫法,字數必須完全符合。');
+        for(let n=0;n<2&&cnt(r.text)!==r.target;n++)await gen([i],'字數不對,請嚴格依目標字數重寫。');
+        ta.value=r.text;upd();status('');
+      }catch(e){status('出錯:'+e.message)}
+      btn.disabled=false;
+    };
+    upd();out.append(d);
+  });
+}
+
+const result=()=>rows.map(r=>r.blank?'':r.text).join('\n');
+$('#go').onclick=run;
+$('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(result());status('已複製')}catch(e){status('複製失敗,請長按文字手動複製')}};
+$('#save').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([result()],{type:'text/plain;charset=utf-8'}));
+  a.download='新歌詞.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+};
+
+// 音樂/影片檔:本機播放 + 選用聽寫
+let curFile=null,curUrl=null;
+$('#file').addEventListener('change',e=>{
+  const f=e.target.files[0];if(!f)return;
+  curFile=f;if(curUrl)URL.revokeObjectURL(curUrl);
+  curUrl=URL.createObjectURL(f);
+  const p=$('#player');p.src=curUrl;p.hidden=false;$('#listen').disabled=false;
+  status(`已載入:${f.name}(${(f.size/1048576).toFixed(1)} MB)`);
+});
+const toB64=f=>new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]);r.onerror=()=>rej(new Error('讀取檔案失敗'));r.readAsDataURL(f)});
+$('#listen').onclick=async()=>{
+  if(!curFile)return;
+  if(curFile.size>14*1048576){status('檔案超過約 14 MB,無法聽寫。請改用音檔(mp3、m4a),或自己貼上歌詞。');return}
+  $('#listen').disabled=true;status('聽寫中,請稍等…');
+  try{
+    const data=await toB64(curFile);
+    const mime=curFile.type||'audio/mpeg';
+    const r=await ask('請聽這首歌,寫出歌詞,每句一行,段落之間空一行,不要加任何說明或時間碼。只回傳 JSON 物件:{"lyrics":"歌詞全文"}。',[{inlineData:{mimeType:mime,data}}]);
+    const t=(r.lyrics||'').trim();
+    if(!t)throw new Error('沒有聽寫出歌詞,請改用貼上的方式');
+    $('#src').value=t;store.set('gsrc',t);
+    status('聽寫完成,已放進原歌詞。請先對照播放內容修正錯字,再按「一鍵改寫」。');
+  }catch(e){status('出錯:'+e.message)}
+  $('#listen').disabled=false;
+};
+if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{})}
+</script>
+</body>
+</html>
